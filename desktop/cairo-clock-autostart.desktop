@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Cairo Clock
+Exec=/usr/bin/cairo-clock
+TryExec=/usr/bin/cairo-clock
+Icon=cairo-clock
+OnlyShowIn=XFCE;

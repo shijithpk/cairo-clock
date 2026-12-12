@@ -81,14 +81,13 @@ dnl GLIB
 PKG_CHECK_MODULES([GLIB], [glib-2.0 >= 2.8.0 gobject-2.0 gthread-2.0 gmodule-2.0])
 
 dnl GTK
-PKG_CHECK_MODULES([GTK], [gtk+-2.0 >= 2.10.0])
+PKG_CHECK_MODULES([GTK], [gtk+-3.0 >= 3.24])
 
-dnl GTK Deps+Libglade
+dnl GTK dependencies
 PKG_CHECK_MODULES([GTK_DEP],
 	[cairo >= 1.2.0
          pango >= 1.10.0
 	 pangocairo >= 1.10.0
-	 libglade-2.0 >= 2.6.0
 	 librsvg-2.0 >= 2.14.0])
 
 dnl CLOCK defines
@@ -129,4 +128,3 @@ AC_CONFIG_FILES([
 ])
 
 AC_OUTPUT
-

@@ -42,16 +42,9 @@
 #include <ctype.h>
 #include <gdk/gdkkeysyms.h>
 #include <gtk/gtk.h>
-#include <glade/glade.h>
 #include <librsvg/rsvg.h>
-#include <librsvg/rsvg-cairo.h>
 #include <glib/gi18n.h>
 
-#if !GTK_CHECK_VERSION(2,9,0)
-#include <X11/Xlib.h>
-#include <X11/extensions/shape.h>
-#include <gdk/gdkx.h>
-#endif
 
 #define SECOND_INTERVAL	 1000
 #define MINUTE_INTERVAL	60000
@@ -101,7 +94,6 @@ typedef struct _ThemeEntry
 } ThemeEntry;
 
 /* yeah I know... global variables are the devil */
-cairo_t*		g_pMainContext;
 RsvgHandle*		g_pSvgHandles[CLOCK_ELEMENTS];
 char			g_cFileNames[CLOCK_ELEMENTS][30] =
 {
@@ -164,7 +156,7 @@ gboolean	  bPrintThemeList	 = FALSE;
 gboolean	  bPrintVersion		 = FALSE;
 
 static void
-render (gint iWidth,
+render (cairo_t* g_pMainContext, gint iWidth,
 	gint iHeight);
 
 static void
@@ -295,21 +287,14 @@ time_handler (GtkWidget* pWidget)
 }
 
 static gboolean
-on_expose (GtkWidget*	   pWidget,
-	   GdkEventExpose* pExpose)
+on_draw (GtkWidget*	   pWidget,
+	   cairo_t* g_pMainContext)
 {
-	static gint iWidth;
-	static gint iHeight;
-
-	g_pMainContext = gdk_cairo_create (pWidget->window);
+	gint iWidth = gtk_widget_get_allocated_width (pWidget);
+	gint iHeight = gtk_widget_get_allocated_height (pWidget);
 	cairo_set_operator (g_pMainContext, CAIRO_OPERATOR_SOURCE);
-	gtk_window_get_size (GTK_WINDOW (pWidget), &iWidth, &iHeight);
 
-	if (g_bNeedsUpdate == TRUE
-		|| cairo_xlib_surface_get_width(g_pBackgroundSurface) != iWidth
-		|| cairo_xlib_surface_get_height(g_pBackgroundSurface) != iHeight
-		|| cairo_xlib_surface_get_width(g_pForegroundSurface) != iWidth
-		|| cairo_xlib_surface_get_height(g_pForegroundSurface) != iHeight)
+	if (g_bNeedsUpdate)
 	{
 		g_pBackgroundSurface = update_surface (g_pBackgroundSurface,
 						       g_pMainContext,
@@ -323,10 +308,8 @@ on_expose (GtkWidget*	   pWidget,
 						       KIND_FOREGROUND);
 		g_bNeedsUpdate = FALSE;
 	}
-	render (iWidth, iHeight);
-	cairo_destroy (g_pMainContext);
-
-	return FALSE;
+	render (g_pMainContext, iWidth, iHeight);
+	return TRUE;
 }
 
 static void
@@ -335,12 +318,9 @@ on_alpha_screen_changed (GtkWidget* pWidget,
 			 GtkWidget* pLabel)
 {
 	GdkScreen*   pScreen   = gtk_widget_get_screen (pWidget);
-	GdkColormap* pColormap = gdk_screen_get_rgba_colormap (pScreen);
-
-	if (!pColormap)
-		pColormap = gdk_screen_get_rgb_colormap (pScreen);
-
-	gtk_widget_set_colormap (pWidget, pColormap);
+	GdkVisual* visual = gdk_screen_get_rgba_visual (pScreen);
+	if (visual)
+		gtk_widget_set_visual (pWidget, visual);
 }
 
 static gboolean
@@ -352,7 +332,7 @@ on_key_press (GtkWidget*   pWidget,
 	{
 		switch (pKey->keyval)
 		{
-			case GDK_Escape :
+			case GDK_KEY_Escape :
 				gtk_main_quit ();
 			break;
 		}
@@ -418,7 +398,7 @@ on_quit_activate (GtkMenuItem* pMenuItem,
 }
 
 static void
-render (gint iWidth,
+render (cairo_t* g_pMainContext, gint iWidth,
 	gint iHeight)
 {
 	static double		    fHalfX	      = 0.0f;
@@ -835,7 +815,7 @@ read_settings (gchar* pcFilePath,
 		return FALSE;
 
 	/* skip comment-line */
-	while ((gchar)iResult != '\n')
+	while (iResult != EOF && iResult != '\n')
 		iResult = fgetc (fileHandle);
 
 	iResult = fscanf (fileHandle, "x=%d\n", piX);
@@ -844,7 +824,7 @@ read_settings (gchar* pcFilePath,
 	iResult = fscanf (fileHandle, "height=%d\n", piHeight);
 	iResult = fscanf (fileHandle, "show-seconds=%d\n", piShowSeconds);
 	iResult = fscanf (fileHandle, "show-date=%d\n", piShowDate);
-	iResult = fscanf (fileHandle, "theme=%s\n", pcTheme);
+	iResult = fscanf (fileHandle, "theme=%79s\n", pcTheme);
 	iResult = fscanf (fileHandle, "keep-on-top=%d\n", piKeepOnTop);
 	iResult = fscanf (fileHandle, "appear-in-pager=%d\n", piAppearInPager);
 	iResult = fscanf (fileHandle, "appear-in-taskbar=%d\n", piAppearInTaskbar);
@@ -1046,7 +1026,7 @@ change_theme (GList*	 pThemeList,
 
 	if (pWindow)
 		for (iElement = 0; iElement < CLOCK_ELEMENTS; iElement++)
-			rsvg_handle_free (g_pSvgHandles[iElement]);
+			g_clear_object (&g_pSvgHandles[iElement]);
 
 	for (iElement = 0; iElement < CLOCK_ELEMENTS; iElement++)
 	{
@@ -1094,7 +1074,9 @@ on_theme_changed (GtkComboBox* pComboBox,
 		  gpointer     data)
 {
 	g_bNeedsUpdate = TRUE;
-	sprintf (g_acTheme, "%s", gtk_combo_box_get_active_text (pComboBox));
+	gchar* theme = gtk_combo_box_text_get_active_text (GTK_COMBO_BOX_TEXT (pComboBox));
+	g_strlcpy (g_acTheme, theme, sizeof g_acTheme);
+	g_free (theme);
 	change_theme (g_pThemeList,
 		      gtk_combo_box_get_active (pComboBox),
 		      GTK_WIDGET (data));
@@ -1167,90 +1149,20 @@ get_logo_filename (void)
 	return PKGDATA_DIR "/pixmaps/cairo-clock-logo.png";
 }
 
-#if !GTK_CHECK_VERSION(2,9,0)
-/* this is piece by piece taken from gtk+ 2.9.0 (CVS-head with a patch applied
-regarding XShape's input-masks) so people without gtk+ >= 2.9.0 can compile and
-run input_shape_test.c */
-static void
-do_shape_combine_mask (GdkWindow* pWindow,
-		       GdkBitmap* pMask,
-		       gint	  iX,
-		       gint	  iY)
-{
-	Pixmap pixmap;
-	gint   iIgnore;
-	gint   iMajor;
-	gint   iMinor;
-
-	if (!XShapeQueryExtension (GDK_WINDOW_XDISPLAY (pWindow),
-				   &iIgnore,
-				   &iIgnore))
-		return;
-
-	if (!XShapeQueryVersion (GDK_WINDOW_XDISPLAY (pWindow),
-				 &iMajor,
-				 &iMinor))
-		return;
-
-	/* for shaped input we need at least XShape 1.1 */
-	if (iMajor != 1 && iMinor < 1)
-		return;
-
-	if (pMask)
-		pixmap = GDK_DRAWABLE_XID (pMask);
-	else
-	{
-		iX = 0;
-		iY = 0;
-		pixmap = None;
-	}
-
-	XShapeCombineMask (GDK_WINDOW_XDISPLAY (pWindow),
-			   GDK_DRAWABLE_XID (pWindow),
-			   ShapeInput,
-			   iX,
-			   iY,
-			   pixmap,
-			   ShapeSet);
-}
-#endif
 
 static void
 update_input_shape (GtkWidget* pWindow,
 		    gint       iWidth,
 		    gint       iHeight)
 {
-	GdkBitmap* pShapeBitmap = NULL;
-	cairo_t*   pCairoContext = NULL;
-
-	pShapeBitmap = (GdkBitmap*) gdk_pixmap_new (NULL, iWidth, iHeight, 1);
-	if (pShapeBitmap)
-	{
-		pCairoContext = gdk_cairo_create (pShapeBitmap);
-		if (cairo_status (pCairoContext) == CAIRO_STATUS_SUCCESS)
-		{
-			/* use drop-shadow, clock-face and marks as "clickable" areas */
-			draw_background (pCairoContext, iWidth, iHeight);
-			cairo_destroy (pCairoContext);
-#if !GTK_CHECK_VERSION(2,9,0)
-			do_shape_combine_mask (pWindow->window, NULL, 0, 0);
-			do_shape_combine_mask (pWindow->window,
-					       pShapeBitmap,
-					       0,
-					       0);
-#else
-			gtk_widget_input_shape_combine_mask (pWindow,
-							     NULL,
-							     0,
-							     0);
-			gtk_widget_input_shape_combine_mask (pWindow,
-							     pShapeBitmap,
-							     0,
-							     0);
-#endif
-		}
-		g_object_unref ((gpointer) pShapeBitmap);
-	}
+	cairo_surface_t* mask = cairo_image_surface_create (CAIRO_FORMAT_A8, iWidth, iHeight);
+	cairo_t* cr = cairo_create (mask);
+	draw_background (cr, iWidth, iHeight);
+	cairo_destroy (cr);
+	cairo_region_t* region = gdk_cairo_region_create_from_surface (mask);
+	gtk_widget_input_shape_combine_region (pWindow, region);
+	cairo_region_destroy (region);
+	cairo_surface_destroy (mask);
 }
 
 int
@@ -1259,7 +1171,7 @@ main (int    argc,
 {
 	GdkGeometry	     hints;
 	gint		     iElement;
-	GladeXML*	     pGladeXml;
+	GtkBuilder*	     builder;
 	GtkWidget*	     pSettingsMenuItem		 = NULL;
 	GtkWidget*	     pInfoMenuItem		 = NULL;
 	GtkWidget*	     pQuitMenuItem		 = NULL;
@@ -1412,7 +1324,7 @@ main (int    argc,
 		g_option_context_free (pOptionContext);
 
 		if (g_pcTheme)
-			strcpy (g_acTheme, g_pcTheme);
+			g_strlcpy (g_acTheme, g_pcTheme, sizeof g_acTheme);
 
 		if (g_iDefaultX <= 0 ||
 		    g_iDefaultX >= gdk_screen_get_width (gdk_screen_get_default ()))
@@ -1473,18 +1385,17 @@ main (int    argc,
 		exit (0);
 	}
 
-	rsvg_init ();
-	pGladeXml = glade_xml_new (get_glade_filename (), NULL, NULL);
-	if (!pGladeXml)
+	g_iRefreshRate = CLAMP (g_iRefreshRate, MIN_REFRESH_RATE, MAX_REFRESH_RATE);
+	builder = gtk_builder_new ();
+	gtk_builder_set_translation_domain (builder, GETTEXT_PACKAGE);
+	if (!gtk_builder_add_from_file (builder, get_glade_filename (), NULL))
 	{
 		printf (_("Could not load \"%s\"!\n"), get_glade_filename ());
 		exit (1);
 	}
 
-	g_pMainWindow = glade_xml_get_widget (pGladeXml,
-					      "mainWindow");
-	g_pErrorDialog = glade_xml_get_widget (pGladeXml,
-					      "errorDialog");
+	g_pMainWindow = GTK_WIDGET (gtk_builder_get_object (builder, "mainWindow"));
+	g_pErrorDialog = GTK_WIDGET (gtk_builder_get_object (builder, "errorDialog"));
 
 	if (!gdk_screen_is_composited (gtk_widget_get_screen (g_pMainWindow)))
 	{
@@ -1495,21 +1406,15 @@ main (int    argc,
 		exit (2);
 	}
 
-	g_pPopUpMenu = glade_xml_get_widget (pGladeXml,
-					     "popUpMenu");
-	pSettingsMenuItem = glade_xml_get_widget (pGladeXml,
-						  "settingsMenuItem");
-	pInfoMenuItem = glade_xml_get_widget (pGladeXml,
-					      "infoMenuItem");
-	pQuitMenuItem = glade_xml_get_widget (pGladeXml,
-					      "quitMenuItem");
-	g_pSettingsDialog = glade_xml_get_widget (pGladeXml,
-						  "settingsDialog");
+	g_pPopUpMenu = GTK_WIDGET (gtk_builder_get_object (builder, "popUpMenu"));
+	pSettingsMenuItem = GTK_WIDGET (gtk_builder_get_object (builder, "settingsMenuItem"));
+	pInfoMenuItem = GTK_WIDGET (gtk_builder_get_object (builder, "infoMenuItem"));
+	pQuitMenuItem = GTK_WIDGET (gtk_builder_get_object (builder, "quitMenuItem"));
+	g_pSettingsDialog = GTK_WIDGET (gtk_builder_get_object (builder, "settingsDialog"));
 	gtk_window_set_icon_from_file (GTK_WINDOW (g_pSettingsDialog),
 				       get_icon_filename (),
 				       NULL);
-	g_pInfoDialog = glade_xml_get_widget (pGladeXml,
-					      "infoDialog");
+	g_pInfoDialog = GTK_WIDGET (gtk_builder_get_object (builder, "infoDialog"));
 	gtk_window_set_icon_from_file (GTK_WINDOW (g_pInfoDialog),
 				       get_icon_filename (),
 				       NULL);
@@ -1518,36 +1423,21 @@ main (int    argc,
 	gtk_about_dialog_set_logo (GTK_ABOUT_DIALOG (g_pInfoDialog),
 				   gdk_pixbuf_new_from_file (get_logo_filename (),
 				   &pError));
-	g_pComboBoxStartupSize = glade_xml_get_widget (pGladeXml,
-						       "comboboxStartupSize");
-	g_pTableStartupSize = glade_xml_get_widget (pGladeXml,
-						    "tableStartupSize");
-	g_pSpinButtonWidth = glade_xml_get_widget (pGladeXml,
-						   "spinbuttonWidth");
-	g_pSpinButtonHeight = glade_xml_get_widget (pGladeXml,
-						    "spinbuttonHeight");
-	g_pHScaleSmoothness = glade_xml_get_widget (pGladeXml,
-						    "hscaleSmoothness");
-	pComboBoxTheme = glade_xml_get_widget (pGladeXml,
-					       "comboboxTheme");
-	pCheckButtonSeconds = glade_xml_get_widget (pGladeXml,
-						    "checkbuttonSeconds");
-	pCheckButtonDate = glade_xml_get_widget (pGladeXml,
-						 "checkbuttonDate");
-	pCheckButtonKeepOnTop = glade_xml_get_widget (pGladeXml,
-						      "checkbuttonKeepOnTop");
-	pCheckButtonAppearInPager = glade_xml_get_widget (pGladeXml,
-							  "checkbuttonAppearInPager");
-	pCheckButtonAppearInTaskbar = glade_xml_get_widget (pGladeXml,
-							    "checkbuttonAppearInTaskbar");
-	pCheckButtonSticky = glade_xml_get_widget (pGladeXml,
-						   "checkbuttonSticky");
-	pCheckButton24h = glade_xml_get_widget (pGladeXml,
-						"checkbutton24h");
-	pButtonHelp = glade_xml_get_widget (pGladeXml,
-					    "buttonHelp");
-	pButtonClose = glade_xml_get_widget (pGladeXml,
-					     "buttonClose");
+	g_pComboBoxStartupSize = GTK_WIDGET (gtk_builder_get_object (builder, "comboboxStartupSize"));
+	g_pTableStartupSize = GTK_WIDGET (gtk_builder_get_object (builder, "tableStartupSize"));
+	g_pSpinButtonWidth = GTK_WIDGET (gtk_builder_get_object (builder, "spinbuttonWidth"));
+	g_pSpinButtonHeight = GTK_WIDGET (gtk_builder_get_object (builder, "spinbuttonHeight"));
+	g_pHScaleSmoothness = GTK_WIDGET (gtk_builder_get_object (builder, "hscaleSmoothness"));
+	pComboBoxTheme = GTK_WIDGET (gtk_builder_get_object (builder, "comboboxTheme"));
+	pCheckButtonSeconds = GTK_WIDGET (gtk_builder_get_object (builder, "checkbuttonSeconds"));
+	pCheckButtonDate = GTK_WIDGET (gtk_builder_get_object (builder, "checkbuttonDate"));
+	pCheckButtonKeepOnTop = GTK_WIDGET (gtk_builder_get_object (builder, "checkbuttonKeepOnTop"));
+	pCheckButtonAppearInPager = GTK_WIDGET (gtk_builder_get_object (builder, "checkbuttonAppearInPager"));
+	pCheckButtonAppearInTaskbar = GTK_WIDGET (gtk_builder_get_object (builder, "checkbuttonAppearInTaskbar"));
+	pCheckButtonSticky = GTK_WIDGET (gtk_builder_get_object (builder, "checkbuttonSticky"));
+	pCheckButton24h = GTK_WIDGET (gtk_builder_get_object (builder, "checkbutton24h"));
+	pButtonHelp = GTK_WIDGET (gtk_builder_get_object (builder, "buttonHelp"));
+	pButtonClose = GTK_WIDGET (gtk_builder_get_object (builder, "buttonClose"));
 
 	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (pCheckButtonSeconds),
 				      g_iShowSeconds);
@@ -1567,7 +1457,7 @@ main (int    argc,
 	pThemeEntry = g_list_first (g_pThemeList);
 	while (pThemeEntry)
 	{
-		gtk_combo_box_append_text (GTK_COMBO_BOX (pComboBoxTheme),
+		gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (pComboBoxTheme),
 					   ((ThemeEntry*) (pThemeEntry->data))->pName->str);
 		if (!strcmp (g_acTheme, ((ThemeEntry*) (pThemeEntry->data))->pName->str))
 		{
@@ -1579,8 +1469,11 @@ main (int    argc,
 		pThemeEntry = g_list_next (pThemeEntry);
 	}
 
-	rsvg_handle_get_dimensions (g_pSvgHandles[CLOCK_DROP_SHADOW],
-				    &g_DimensionData);
+	if (!g_pSvgHandles[CLOCK_DROP_SHADOW])
+	{
+		g_printerr ("Cannot load clock theme: %s\n", g_acTheme);
+		return 1;
+	}
 
 	gtk_window_set_decorated (GTK_WINDOW (g_pMainWindow), FALSE);
 	gtk_window_set_resizable (GTK_WINDOW (g_pMainWindow), TRUE);
@@ -1638,8 +1531,8 @@ main (int    argc,
 	gtk_widget_add_events (g_pMainWindow, GDK_BUTTON_PRESS_MASK);
 
 	g_signal_connect (G_OBJECT (g_pMainWindow),
-			  "expose-event",
-			  G_CALLBACK (on_expose),
+			  "draw",
+			  G_CALLBACK (on_draw),
 			  NULL);
 	g_signal_connect (G_OBJECT (g_pMainWindow),
 			  "configure-event",
@@ -1734,27 +1627,18 @@ main (int    argc,
 			  G_CALLBACK (on_close_clicked),
 			  NULL);
 
-	if (!GTK_WIDGET_VISIBLE (g_pMainWindow))
-	{
-		gtk_widget_realize (g_pMainWindow);
-		gdk_window_set_back_pixmap (g_pMainWindow->window, NULL, FALSE);
-		gtk_widget_show_all (g_pMainWindow);
-	}
+	gtk_widget_show_all (g_pMainWindow);
 
 	g_iuIntervalHandlerId = g_timeout_add (1000 / g_iRefreshRate,
 					       (GSourceFunc) time_handler,
 					       (gpointer) g_pMainWindow);
-
-	g_pMainContext = gdk_cairo_create (g_pMainWindow->window);
 
 	update_input_shape (g_pMainWindow, g_iDefaultWidth, g_iDefaultHeight);
 
 	gtk_main ();
 
 	for (iElement = 0; iElement < CLOCK_ELEMENTS; iElement++)
-		rsvg_handle_free (g_pSvgHandles[iElement]);
-
-	rsvg_term ();
+		g_clear_object (&g_pSvgHandles[iElement]);
 
 	if (g_pThemeList)
 		theme_list_delete (g_pThemeList);
@@ -1767,6 +1651,7 @@ main (int    argc,
 			     &g_iDefaultHeight);
 
 	save_settings ();
+	g_object_unref (builder);
 
 	return 0;
 }

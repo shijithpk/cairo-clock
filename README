@@ -1,10 +1,38 @@
-It is an analog clock displaying the system-time. It leverages the new visual
-features offered by Xorg 7.0 in combination with a compositing-manager (e.g.
-like xcompmgr or compiz), gtk+ 2.10.0, cairo 1.2.0, libglade 2.6.0 and librsvg
-2.14.0 to produce a time display with pretty-pixels.
+Cairo Clock for Xubuntu 26.04
+=============================
 
-For more up-to-date info, screenshots and screencasts take a look at the
-project-homepage located at:
+This fork of https://github.com/MacSlow/cairo-clock uses GTK 3 and GtkBuilder
+instead of GTK 2 and libglade. It includes all 19 SVG clock themes. It was
+tested on Xubuntu 26.04 (amd64) with XFCE compositing enabled on X11.
 
-    https://launchpad.net/cairo-clock
+Install and run
+---------------
 
+Download the .deb from https://github.com/shijithpk/cairo-clock/releases/latest
+and run these commands in the download directory:
+
+    sudo apt install ./cairo-clock_0.3.4-2ubuntu2+gtk3.1_amd64.deb
+    cairo-clock
+
+Drag the clock to move it, middle-drag to resize it, or right-click for
+settings and themes. The clock saves preferences in ~/.cairo-clockrc.
+
+Start at XFCE login (optional)
+------------------------------
+
+From the root of this repository, run as your desktop user:
+
+    install -Dm644 desktop/cairo-clock-autostart.desktop "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/cairo-clock.desktop"
+
+To disable it, uncheck Cairo Clock in Settings > Session and Startup >
+Application Autostart.
+
+Build the Debian package
+------------------------
+
+From the root of this repository on Xubuntu 26.04:
+
+    sudo apt install build-essential pkg-config gettext libgtk-3-dev librsvg2-dev
+    ./build-deb.sh
+
+The script writes the .deb to the parent directory without installing it.
